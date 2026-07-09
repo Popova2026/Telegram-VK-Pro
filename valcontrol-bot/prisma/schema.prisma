@@ -1,0 +1,163 @@
+// Схема БД «Валютный контроль PRO»
+// см. prd.md, раздел 7 «Контентная модель (сущности)»
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// SQLite не поддерживает enum на уровне БД — значения ограничиваются в src/constants.ts
+// Role: BANK | VED_COMPANY | CONSULTANT | UNSURE
+// Tariff: FREE | BASIC | PRO
+// DocumentStatus: ACTIVE | AMENDED | REPEALED
+
+model User {
+  id             Int       @id @default(autoincrement())
+  telegramId     BigInt    @unique
+  username       String?
+  role           String    @default("UNSURE")
+  tariff         String    @default("FREE")
+  subscriptionEnds DateTime?
+  createdAt      DateTime  @default(now())
+
+  searchQueries  SearchQuery[]
+
+  @@map("users")
+}
+
+// НПА-база (FR-2.x)
+model Document {
+  id            Int       @id @default(autoincrement())
+  title         String
+  number        String
+  actDate       DateTime
+  status        String    @default("ACTIVE")
+  effectiveDate DateTime
+  tags          String    // CSV тегов, напр. "репатриация,учётный номер"
+  summary       String?
+  sourceUrl     String?   // ссылка на первоисточник (adilet.zan.kz и т.п.)
+
+  relatedFrom   DocumentRelation[] @relation("relatedFrom")
+  relatedTo     DocumentRelation[] @relation("relatedTo")
+  changes       Change[]
+  algorithmLinks AlgorithmDocument[]
+
+  @@map("documents")
+}
+
+model DocumentRelation {
+  id           Int      @id @default(autoincrement())
+  fromId       Int
+  toId         Int
+  from         Document @relation("relatedFrom", fields: [fromId], references: [id])
+  to           Document @relation("relatedTo", fields: [toId], references: [id])
+
+  @@unique([fromId, toId])
+  @@map("document_relations")
+}
+
+// Хронология изменений (FR-3.x)
+model Change {
+  id               Int       @id @default(autoincrement())
+  documentId       Int
+  document         Document  @relation(fields: [documentId], references: [id])
+  effectiveDate    DateTime
+  suspendedUntil   DateTime?
+  before           String
+  after            String
+  practicalConclusion String
+  tags             String
+  sourceUrl        String?
+
+  @@map("changes")
+}
+
+// Алгоритмы проверки операций (FR-4.x) — дерево шагов хранится как JSON-строка
+model Algorithm {
+  id            Int       @id @default(autoincrement())
+  title         String
+  description   String?
+  stepsJson     String    // сериализованное дерево решений (см. src/algorithms/types.ts)
+
+  documents     AlgorithmDocument[]
+  cases         AlgorithmCase[]
+
+  @@map("algorithms")
+}
+
+model AlgorithmDocument {
+  id          Int       @id @default(autoincrement())
+  algorithmId Int
+  documentId  Int
+  algorithm   Algorithm @relation(fields: [algorithmId], references: [id])
+  document    Document  @relation(fields: [documentId], references: [id])
+
+  @@unique([algorithmId, documentId])
+  @@map("algorithm_documents")
+}
+
+model AlgorithmCase {
+  id          Int       @id @default(autoincrement())
+  algorithmId Int
+  caseId      Int
+  algorithm   Algorithm @relation(fields: [algorithmId], references: [id])
+  caseItem    CaseItem  @relation(fields: [caseId], references: [id])
+
+  @@unique([algorithmId, caseId])
+  @@map("algorithm_cases")
+}
+
+// Шаблоны писем и документов (FR-5.x)
+model Template {
+  id          Int       @id @default(autoincrement())
+  title       String
+  category    String
+  fileName    String    // имя файла в /content/templates
+  updatedAt   DateTime  @default(now())
+  description String?
+  sourceUrl   String?
+
+  @@map("templates")
+}
+
+// База кейсов (FR-6.x)
+model CaseItem {
+  id          Int       @id @default(autoincrement())
+  question    String
+  answer      String
+  tags        String
+  industry    String?
+  publishedAt DateTime  @default(now())
+  approved    Boolean   @default(true)
+  sourceUrl   String?
+
+  algorithmLinks AlgorithmCase[]
+
+  @@map("cases")
+}
+
+// Ежемесячные разборы (FR-8.x)
+model Digest {
+  id          Int       @id @default(autoincrement())
+  title       String
+  period      String    // напр. "2026-06"
+  content     String
+  publishedAt DateTime  @default(now())
+
+  @@map("digests")
+}
+
+// История AI-поиска пользователя (заглушка, FR-7.x — реализация вне текущего каркаса)
+model SearchQuery {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id])
+  query     String
+  createdAt DateTime @default(now())
+
+  @@map("search_queries")
+}

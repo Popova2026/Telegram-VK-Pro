@@ -1,0 +1,7 @@
+node_modules/
+dist/
+generated/prisma/
+valcontrol-bot/.env
+valcontrol-bot/prisma/dev.db
+valcontrol-bot/prisma/dev.db-journal
+*.log
